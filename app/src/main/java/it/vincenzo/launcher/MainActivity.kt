@@ -18,6 +18,10 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.Manifest
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.provider.CalendarContract
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
@@ -41,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var list: ListView
     private lateinit var hint: TextView
+    private lateinit var next: TextView
+    private var everything: List<AppEntry> = emptyList()
     private var drawer = false
     private lateinit var swipe: GestureDetector
     private val appsAdapter = AppsAdapter()
@@ -102,7 +108,7 @@ class MainActivity : Activity() {
             background = null
             setPadding(0, dp(8), 0, dp(8))
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) = refresh()
+                override fun afterTextChanged(s: Editable?) { refresh(); autoOpen() }
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             })
@@ -116,6 +122,8 @@ class MainActivity : Activity() {
 
         root.addView(clock)
         root.addView(date)
+        next = TextView(this).apply { textSize = 13f; setPadding(0, dp(6), 0, 0); visibility = View.GONE }
+        root.addView(next)
         root.addView(status)
         root.addView(search)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -130,7 +138,9 @@ class MainActivity : Activity() {
         // Scorrimento verso l'alto = cassetto di tutte le app
         swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (!drawer && vy < -1500f) { setDrawer(true); return true }
+                if (drawer) return false
+                if (Math.abs(vy) > Math.abs(vx) && vy < -1500f) { setDrawer(true); return true }
+                if (Math.abs(vx) > Math.abs(vy) && Math.abs(vx) > 1500f) { shortcut(if (vx < 0) "sx" else "dx"); return true }
                 return false
             }
         })
@@ -160,6 +170,11 @@ class MainActivity : Activity() {
         if (SystemClock.elapsedRealtime() - loadedAt > 60_000) loadApps()
         readBattery()
         refresh()
+        updateNext()
+        if (!prefs.getBoolean("cal_chiesto", false) && checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("cal_chiesto", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 1)
+        }
         if (prefs.getInt("diag_versione", 0) != BuildConfig.VERSION_CODE) diagnostics(false)
         if (prefs.getBoolean("aggiornamento_da_confermare", false)) {
             prefs.edit().putBoolean("aggiornamento_da_confermare", false).apply()
@@ -207,7 +222,9 @@ class MainActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun loadApps() {
-        all = Apps.launchable(this)
+        everything = Apps.launchable(this).map { AppEntry(prefs.getString("nome_" + it.pkg, null) ?: it.label, it.pkg) }
+        val hidden = prefs.getStringSet("nascoste", emptySet()) ?: emptySet()
+        all = everything.filter { it.pkg !in hidden }
         loadedAt = SystemClock.elapsedRealtime()
     }
 
@@ -261,6 +278,7 @@ class MainActivity : Activity() {
         search.setTextColor(fg)
         search.setHintTextColor(dim)
         hint.setTextColor(dim)
+        next.setTextColor(fg)
     }
 
     private fun updateStatus() {
@@ -285,15 +303,57 @@ class MainActivity : Activity() {
                 q.isNotEmpty() -> it.label.lowercase().contains(q)
                 else -> !low || it.pkg in allowed
             }
+        }.let { l ->
+            if (drawer && q.isNotEmpty()) l.sortedWith(compareByDescending<AppEntry> { prefs.getInt("u_" + it.pkg, 0) }.thenBy { it.label.lowercase() }) else l
         }
         appsAdapter.notifyDataSetChanged()
     }
 
     private fun open(e: AppEntry) {
         val i = packageManager.getLaunchIntentForPackage(e.pkg) ?: return
+        prefs.edit().putInt("u_" + e.pkg, prefs.getInt("u_" + e.pkg, 0) + 1).apply()
         startActivity(i)
         setDrawer(false)
     }
+
+    /** Se la ricerca lascia una sola app, la apre (si spegne dal menu). */
+    private fun autoOpen() {
+        if (drawer && prefs.getBoolean("auto_apri", true) && search.text.length >= 2 && appsAdapter.items.size == 1) open(appsAdapter.items[0])
+    }
+
+    /** Scorrimento di lato: di partenza fotocamera a sinistra e telefono a destra. */
+    private fun shortcut(side: String) {
+        val pkg = prefs.getString("gesto_$side", null)
+            ?: if (side == "sx") packageManager.resolveActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE), 0)?.activityInfo?.packageName
+            else getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
+        packageManager.getLaunchIntentForPackage(pkg ?: return)?.let { startActivity(it) }
+    }
+
+    private fun updateNext() {
+        if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) { next.visibility = View.GONE; return }
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .also { ContentUris.appendId(it, now); ContentUris.appendId(it, now + 24 * 3_600_000L) }.build()
+        var text = ""
+        try {
+            contentResolver.query(
+                uri, arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.ALL_DAY),
+                null, null, CalendarContract.Instances.BEGIN + " ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getInt(2) == 1) continue
+                    text = android.text.format.DateFormat.format("HH:mm", c.getLong(1)).toString() + "  " + (c.getString(0) ?: "")
+                    break
+                }
+            }
+        } catch (e: Exception) {
+            Report.event("errore_calendario", "messaggio" to e.toString())
+        }
+        next.text = text
+        next.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) = updateNext()
 
     private fun clean(reason: String) {
         val now = SystemClock.elapsedRealtime()
@@ -327,6 +387,8 @@ class MainActivity : Activity() {
         val items = arrayOf(
             "Modo automatico (${thresholdLabel()})", "Forza risparmio", "Forza normale",
             "Soglia risparmio", "Rapporto diagnostico", "Novità", "Cerca aggiornamenti",
+            "Dimensione testo", "Apri da solo se un solo risultato: " + (if (prefs.getBoolean("auto_apri", true)) "sì" else "no"),
+            "App nascoste", "Tempo di schermo (consenti accesso)",
         )
         AlertDialog.Builder(this).setItems(items) { _, w ->
             when (w) {
@@ -340,6 +402,10 @@ class MainActivity : Activity() {
                 4 -> diagnostics(true)
                 5 -> showNews()
                 6 -> checkUpdate()
+                7 -> textSizeMenu()
+                8 -> prefs.edit().putBoolean("auto_apri", !prefs.getBoolean("auto_apri", true)).apply()
+                9 -> hiddenMenu()
+                10 -> startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
         }.show()
     }
@@ -375,26 +441,76 @@ class MainActivity : Activity() {
         val items = arrayOf(
             if (fixed) "Togli dalla Home" else "Fissa in Home",
             if (on) "Togli dalle autorizzate" else "Autorizza (resta attiva)",
+            "Nascondi",
+            "Rinomina",
+            "Scorri a sinistra apre questa",
+            "Scorri a destra apre questa",
             "Impostazioni app",
         )
         AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, w ->
-            if (w == 0) {
-                // fissare in Home autorizza anche in risparmio, altrimenti sparirebbe
-                val pin = Apps.pinned(prefs, this).toMutableSet()
-                val al = Apps.allowed(prefs).toMutableSet()
-                if (fixed) pin.remove(e.pkg) else { pin.add(e.pkg); al.add(e.pkg) }
-                prefs.edit().putStringSet("pinned", pin).putStringSet("allowed", al).apply()
-                Report.event("home_fissa", "app" to e.pkg, "fissata" to !fixed)
-                refresh()
-            } else if (w == 1) {
-                val s = Apps.allowed(prefs).toMutableSet()
-                if (on) s.remove(e.pkg) else s.add(e.pkg)
-                prefs.edit().putStringSet("allowed", s).apply()
-                Report.event("autorizzazione", "app" to e.pkg, "autorizzata" to !on)
-                refresh()
-            } else {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${e.pkg}")))
+            when (w) {
+                0 -> {
+                    // fissare in Home autorizza anche in risparmio, altrimenti sparirebbe
+                    val pin = Apps.pinned(prefs, this).toMutableSet()
+                    val al = Apps.allowed(prefs).toMutableSet()
+                    if (fixed) pin.remove(e.pkg) else { pin.add(e.pkg); al.add(e.pkg) }
+                    prefs.edit().putStringSet("pinned", pin).putStringSet("allowed", al).apply()
+                    Report.event("home_fissa", "app" to e.pkg, "fissata" to !fixed)
+                    refresh()
+                }
+                1 -> {
+                    val s = Apps.allowed(prefs).toMutableSet()
+                    if (on) s.remove(e.pkg) else s.add(e.pkg)
+                    prefs.edit().putStringSet("allowed", s).apply()
+                    Report.event("autorizzazione", "app" to e.pkg, "autorizzata" to !on)
+                    refresh()
+                }
+                2 -> {
+                    val h = (prefs.getStringSet("nascoste", emptySet()) ?: emptySet()) + e.pkg
+                    prefs.edit().putStringSet("nascoste", h).apply()
+                    Report.event("nascosta", "app" to e.pkg)
+                    loadApps(); refresh()
+                    toast("Nascosta. Per rivederla: menu → App nascoste")
+                }
+                3 -> rename(e)
+                4, 5 -> {
+                    val side = if (w == 4) "sx" else "dx"
+                    prefs.edit().putString("gesto_$side", e.pkg).apply()
+                    Report.event("gesto", "lato" to side, "app" to e.pkg)
+                    toast("Fatto")
+                }
+                else -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${e.pkg}")))
             }
+        }.show()
+    }
+
+    private fun rename(e: AppEntry) {
+        val input = EditText(this).apply { setText(e.label); setSingleLine() }
+        AlertDialog.Builder(this).setTitle("Nome per ${e.label}").setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString().trim()
+                prefs.edit().apply { if (n.isEmpty()) remove("nome_" + e.pkg) else putString("nome_" + e.pkg, n) }.apply()
+                loadApps(); refresh()
+            }
+            .setNegativeButton("Annulla", null).show()
+    }
+
+    private fun hiddenMenu() {
+        val hidden = prefs.getStringSet("nascoste", emptySet()) ?: emptySet()
+        val list = everything.filter { it.pkg in hidden }
+        if (list.isEmpty()) { toast("Nessuna app nascosta"); return }
+        AlertDialog.Builder(this).setTitle("Tocca per mostrare di nuovo")
+            .setItems(list.map { it.label }.toTypedArray()) { _, w ->
+                prefs.edit().putStringSet("nascoste", hidden - list[w].pkg).apply()
+                loadApps(); refresh()
+            }.show()
+    }
+
+    private fun textSizeMenu() {
+        val sizes = floatArrayOf(0.85f, 1f, 1.2f)
+        AlertDialog.Builder(this).setTitle("Dimensione testo").setItems(arrayOf("Piccolo", "Normale", "Grande")) { _, w ->
+            prefs.edit().putFloat("scala", sizes[w]).apply()
+            list.adapter = appsAdapter // ricrea le righe con la nuova dimensione
         }.show()
     }
 
@@ -473,7 +589,7 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                textSize = 26f
+                textSize = 26f * prefs.getFloat("scala", 1f)
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 setPadding(0, dp(10), 0, dp(10))
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)

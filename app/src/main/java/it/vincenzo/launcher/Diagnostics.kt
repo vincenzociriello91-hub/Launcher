@@ -154,6 +154,18 @@ object Diagnostics {
             )
         }
 
+        // Serve l'accesso ai dati di utilizzo (menu → Tempo di schermo); senza, l'elenco resta vuoto
+        val uso = safe {
+            val us = a.getSystemService(android.app.usage.UsageStatsManager::class.java)
+            val now = System.currentTimeMillis()
+            val tot = HashMap<String, Long>()
+            us.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, now - 7 * 86_400_000L, now)
+                .forEach { tot[it.packageName] = (tot[it.packageName] ?: 0L) + it.totalTimeInForeground }
+            if (tot.isEmpty()) "non concesso" else JSONArray(
+                tot.entries.sortedByDescending { it.value }.take(15).map { "${it.key} | ${it.value / 60_000} min" },
+            )
+        }
+
         Report.event(
             "diagnostica",
             "build" to Build.DISPLAY,
@@ -166,6 +178,7 @@ object Diagnostics {
             "app" to app,
             "sensori" to sensori,
             "fotocamere" to fotocamere,
+            "uso_7_giorni" to uso,
         )
     }
 }

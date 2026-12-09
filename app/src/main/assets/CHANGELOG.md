@@ -1,3 +1,11 @@
+Versione 1.4.0
+- Scorri a sinistra: fotocamera. Scorri a destra: telefono. Per cambiarle, tocco lungo su un'app → "Scorri a sinistra/destra apre questa".
+- Ricerca più furba: se resta una sola app la apre da sola (si spegne dal menu) e le app più usate vengono prima.
+- Tocco lungo su un'app: Nascondi e Rinomina. Menu → "App nascoste" per rimostrarle.
+- Sulla Home compare il prossimo evento del calendario di oggi (chiede il permesso la prima volta).
+- Menu → "Dimensione testo": piccolo, normale, grande.
+- Il rapporto include il tempo di schermo degli ultimi 7 giorni (menu → "Tempo di schermo" per consentire l'accesso).
+
 Versione 1.3.0
 - Home solo testo, senza icone: orologio sottile e le tue app fisse, nient'altro.
 - Scorri in alto (o tocca la scritta in basso) per il cassetto con tutte le app e la ricerca. Tasto Indietro o Home per tornare.
