@@ -116,6 +116,7 @@ class MainActivity : Activity() {
         if (SystemClock.elapsedRealtime() - loadedAt > 60_000) loadApps()
         readBattery()
         refresh()
+        if (prefs.getInt("diag_versione", 0) != BuildConfig.VERSION_CODE) diagnostics(false)
     }
 
     override fun onStop() {
@@ -168,6 +169,8 @@ class MainActivity : Activity() {
 
     private fun choice() = ModeChoice.valueOf(prefs.getString("override", "AUTO") ?: "AUTO")
 
+    private fun threshold() = prefs.getInt("soglia", DEFAULT_THRESHOLD)
+
     private fun readBattery() {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -177,7 +180,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyMode() {
-        val nowLow = isLowMode(percent, choice())
+        val nowLow = isLowMode(percent, choice(), threshold())
         if (!modeKnown || nowLow != low) {
             Report.event("modo", "risparmio" to nowLow, "batteria" to percent, "scelta" to choice().name)
             low = nowLow
@@ -257,7 +260,10 @@ class MainActivity : Activity() {
     }
 
     private fun menu() {
-        val items = arrayOf("Modo automatico (20%)", "Forza risparmio", "Forza normale", "Novità", "Cerca aggiornamenti")
+        val items = arrayOf(
+            "Modo automatico (${threshold()}%)", "Forza risparmio", "Forza normale",
+            "Soglia risparmio", "Rapporto diagnostico", "Novità", "Cerca aggiornamenti",
+        )
         AlertDialog.Builder(this).setItems(items) { _, w ->
             when (w) {
                 0, 1, 2 -> {
@@ -266,10 +272,36 @@ class MainActivity : Activity() {
                     Report.event("scelta_modo", "scelta" to c.name)
                     applyMode()
                 }
-                3 -> showNews()
-                4 -> checkUpdate()
+                3 -> thresholdMenu()
+                4 -> diagnostics(true)
+                5 -> showNews()
+                6 -> checkUpdate()
             }
         }.show()
+    }
+
+    private fun thresholdMenu() {
+        val labels = THRESHOLDS.map { "$it%" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Risparmio automatico a…").setItems(labels) { _, w ->
+            prefs.edit().putInt("soglia", THRESHOLDS[w]).putString("override", ModeChoice.AUTO.name).apply()
+            Report.event("scelta_soglia", "soglia" to THRESHOLDS[w])
+            applyMode()
+        }.show()
+    }
+
+    /** Scrive il rapporto diagnostico in Download/Launcher_report. Automatico una volta per versione. */
+    private fun diagnostics(manual: Boolean) {
+        Thread {
+            try {
+                Diagnostics.collect(this, percent, low, threshold())
+                Report.flush(this, "diagnostica")
+                prefs.edit().putInt("diag_versione", BuildConfig.VERSION_CODE).apply()
+                if (manual) runOnUiThread { toast("Rapporto salvato in Download/Launcher_report") }
+            } catch (e: Throwable) {
+                Report.event("errore_diagnostica", "messaggio" to e.toString())
+                if (manual) runOnUiThread { toast("Rapporto non riuscito") }
+            }
+        }.start()
     }
 
     private fun appMenu(e: AppEntry) {

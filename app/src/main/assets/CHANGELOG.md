@@ -1,3 +1,7 @@
+Versione 1.1.0
+- Soglia del risparmio regolabile: pressione lunga sulla riga della batteria, poi "Soglia risparmio" (15, 20, 25, 30, 40, 50%). Di partenza ora è 30%, perché la batteria è consumata e il 20% dura circa 1 ora e 40 di uso.
+- Rapporto diagnostico: schermo, impostazioni, batteria, memoria, app installate, sensori e fotocamere, scritto in Download/Launcher_report. Parte da solo al primo avvio di questa versione e dal menu "Rapporto diagnostico".
+
 Versione 1.0.0
 - Prima versione.
 - Sopra il 20% di batteria: launcher normale, con tutte le app.

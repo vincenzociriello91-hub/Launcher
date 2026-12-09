@@ -6,11 +6,13 @@ import org.junit.Test
 
 class ModesTest {
     @Test
-    fun automaticoScattaAlVentiPercento() {
-        assertTrue(isLowMode(20, ModeChoice.AUTO))
+    fun automaticoScattaAllaSoglia() {
+        assertTrue(isLowMode(30, ModeChoice.AUTO))
         assertTrue(isLowMode(0, ModeChoice.AUTO))
-        assertFalse(isLowMode(21, ModeChoice.AUTO))
+        assertFalse(isLowMode(31, ModeChoice.AUTO))
         assertFalse(isLowMode(-1, ModeChoice.AUTO))
+        assertTrue(isLowMode(20, ModeChoice.AUTO, 20))
+        assertFalse(isLowMode(21, ModeChoice.AUTO, 20))
     }
 
     @Test
