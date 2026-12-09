@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -44,6 +45,10 @@ class MainActivity : Activity() {
     private var low = false
     private var modeKnown = false
     private var percent = -1
+    private var chargeUah = -1
+    private var avgUa = 0
+    private var saver = false
+    private var thermal = 0
     private var lastClean = 0L
     private var lastFlush = 0L
     private var cleanInfo = ""
@@ -112,11 +117,15 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        reg(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), false)
+        reg(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }, false)
         if (SystemClock.elapsedRealtime() - loadedAt > 60_000) loadApps()
         readBattery()
         refresh()
         if (prefs.getInt("diag_versione", 0) != BuildConfig.VERSION_CODE) diagnostics(false)
+        if (prefs.getBoolean("aggiornamento_da_confermare", false)) {
+            prefs.edit().putBoolean("aggiornamento_da_confermare", false).apply()
+            checkUpdate()
+        }
     }
 
     override fun onStop() {
@@ -169,21 +178,33 @@ class MainActivity : Activity() {
 
     private fun choice() = ModeChoice.valueOf(prefs.getString("override", "AUTO") ?: "AUTO")
 
-    private fun threshold() = prefs.getInt("soglia", DEFAULT_THRESHOLD)
+    private fun threshold() = prefs.getInt("soglia", AUTO_THRESHOLD)
+
+    private fun thresholdLabel() = if (threshold() == AUTO_THRESHOLD) "adattivo" else "${threshold()}%"
 
     private fun readBattery() {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val bm = getSystemService(BatteryManager::class.java)
+        chargeUah = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        avgUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
+        val pw = getSystemService(PowerManager::class.java)
+        saver = pw.isPowerSaveMode
+        thermal = pw.currentThermalStatus
         applyMode()
     }
 
     private fun applyMode() {
-        val nowLow = isLowMode(percent, choice(), threshold())
+        val nowLow = isLowModeAdaptive(percent, choice(), threshold(), chargeUah, avgUa, low, saver, thermal)
         if (!modeKnown || nowLow != low) {
-            Report.event("modo", "risparmio" to nowLow, "batteria" to percent, "scelta" to choice().name)
+            Report.event(
+                "modo", "risparmio" to nowLow, "batteria" to percent, "scelta" to choice().name, "soglia" to threshold(),
+                "carica_uah" to chargeUah, "corrente_media_ua" to avgUa, "risparmio_sistema" to saver, "stato_termico" to thermal,
+            )
             low = nowLow
+            prefs.edit().putBoolean("low_ultimo", nowLow).apply()
             modeKnown = true
             recolor()
             refresh()
@@ -196,6 +217,8 @@ class MainActivity : Activity() {
         val bg = if (low) 0xFF000000.toInt() else 0xFF101114.toInt()
         fg = if (low) 0xFFFFFFFF.toInt() else 0xFFEDEDED.toInt()
         val dim = if (low) 0xFF8A8A8A.toInt() else 0xFF9AA0A6.toInt()
+        // In risparmio chiede 60 Hz per la propria finestra (0 = nessuna preferenza); il sistema può ignorarlo
+        window.attributes = window.attributes.apply { preferredRefreshRate = if (low) 60f else 0f }
         root.setBackgroundColor(bg)
         clock.setTextColor(fg)
         date.setTextColor(dim)
@@ -261,7 +284,7 @@ class MainActivity : Activity() {
 
     private fun menu() {
         val items = arrayOf(
-            "Modo automatico (${threshold()}%)", "Forza risparmio", "Forza normale",
+            "Modo automatico (${thresholdLabel()})", "Forza risparmio", "Forza normale",
             "Soglia risparmio", "Rapporto diagnostico", "Novità", "Cerca aggiornamenti",
         )
         AlertDialog.Builder(this).setItems(items) { _, w ->
@@ -281,10 +304,11 @@ class MainActivity : Activity() {
     }
 
     private fun thresholdMenu() {
-        val labels = THRESHOLDS.map { "$it%" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Risparmio automatico a…").setItems(labels) { _, w ->
-            prefs.edit().putInt("soglia", THRESHOLDS[w]).putString("override", ModeChoice.AUTO.name).apply()
-            Report.event("scelta_soglia", "soglia" to THRESHOLDS[w])
+        val labels = (listOf("Adattiva (consigliata)") + THRESHOLDS.map { "$it%" }).toTypedArray()
+        AlertDialog.Builder(this).setTitle("Risparmio automatico").setItems(labels) { _, w ->
+            val value = if (w == 0) AUTO_THRESHOLD else THRESHOLDS[w - 1]
+            prefs.edit().putInt("soglia", value).putString("override", ModeChoice.AUTO.name).apply()
+            Report.event("scelta_soglia", "soglia" to value)
             applyMode()
         }.show()
     }

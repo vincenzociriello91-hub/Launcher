@@ -30,7 +30,7 @@ object Report {
     }
 
     @Synchronized
-    fun flush(context: Context, reason: String, error: Throwable? = null) {
+    fun flush(context: Context, reason: String, error: Throwable? = null, wait: Boolean = false) {
         if (events.length() == 0 && error == null) return
         val root = JSONObject()
             .put("app", "Launcher")
@@ -41,6 +41,7 @@ object Report {
             .put("telefono", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
             .put("eventi", events)
         if (error != null) root.put("errore", android.util.Log.getStackTraceString(error))
+        val text = root.toString(2)
         try {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ITALY).format(Date())
             val values = ContentValues().apply {
@@ -49,10 +50,11 @@ object Report {
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Launcher_report")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
-            context.contentResolver.openOutputStream(uri)?.use { it.write(root.toString(2).toByteArray()) }
+            context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
             events = JSONArray()
         } catch (e: Exception) {
             // il rapporto non deve mai far cadere il launcher; gli eventi restano in memoria per il prossimo tentativo
         }
+        Uploader.send(text, wait || error != null)
     }
 }

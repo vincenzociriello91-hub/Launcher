@@ -11,8 +11,8 @@ android {
         applicationId = "it.vincenzo.launcher"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     // La chiave sta nel repository (keystore.b64, decodificata dalla workflow): il repo è pubblico e l'APK serve solo a Vincenzo.

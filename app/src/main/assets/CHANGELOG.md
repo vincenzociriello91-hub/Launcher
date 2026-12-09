@@ -1,3 +1,10 @@
+Versione 1.2.0
+- I rapporti arrivano da soli a Claude: a ogni chiusura, a ogni errore, a ogni aggiornamento e una volta al giorno. Restano comunque anche in Download/Launcher_report.
+- Aggiornamento automatico: una volta al giorno il launcher controlla le novità e, a schermo spento, si aggiorna da solo. Se Android chiede comunque conferma, te la propone al prossimo avvio. Resta il menu "Cerca aggiornamenti".
+- Soglia adattiva (di partenza): il risparmio scatta quando la carica residua, al consumo di quel momento, basta per meno di 2 ore e mezza. Mai sopra il 40%, sempre sotto il 15%. Le soglie fisse restano nel menu "Soglia risparmio".
+- Il risparmio parte anche quando è attivo il risparmio energetico di Android o il telefono è molto caldo.
+- In risparmio chiede lo schermo a 60 Hz.
+
 Versione 1.1.0
 - Soglia del risparmio regolabile: pressione lunga sulla riga della batteria, poi "Soglia risparmio" (15, 20, 25, 30, 40, 50%). Di partenza ora è 30%, perché la batteria è consumata e il 20% dura circa 1 ora e 40 di uso.
 - Rapporto diagnostico: schermo, impostazioni, batteria, memoria, app installate, sensori e fotocamere, scritto in Download/Launcher_report. Parte da solo al primo avvio di questa versione e dal menu "Rapporto diagnostico".

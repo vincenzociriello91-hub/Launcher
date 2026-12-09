@@ -1,12 +1,13 @@
 package it.vincenzo.launcher
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.app.usage.UsageStatsManager
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.hardware.Sensor
+import android.hardware.display.DisplayManager
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -17,6 +18,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -38,7 +40,7 @@ object Diagnostics {
         return o
     }
 
-    fun collect(a: Activity, percent: Int, low: Boolean, threshold: Int) {
+    fun collect(a: Context, percent: Int, low: Boolean, threshold: Int) {
         val cr = a.contentResolver
         fun g(k: String) = Settings.Global.getString(cr, k)
         fun s(k: String) = Settings.System.getString(cr, k)
@@ -46,13 +48,14 @@ object Diagnostics {
         val bm = a.getSystemService(BatteryManager::class.java)
         val sticky = a.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
+        val disp = a.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val schermo = obj(
             "pixel" to { "${a.resources.displayMetrics.widthPixels}x${a.resources.displayMetrics.heightPixels}" },
             "dpi" to { a.resources.displayMetrics.densityDpi },
             "scala_font" to { a.resources.configuration.fontScale },
-            "frequenza_hz" to { a.display?.refreshRate },
+            "frequenza_hz" to { disp?.refreshRate },
             "modi" to {
-                JSONArray(a.display?.supportedModes?.map { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate}" })
+                JSONArray(disp?.supportedModes?.map { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate}" })
             },
             "luminosita" to { s("screen_brightness") },
             "luminosita_auto" to { s("screen_brightness_mode") },
