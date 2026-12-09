@@ -1,3 +1,7 @@
+Versione 1.2.2
+- Corretto il vero errore di avvio: mancava il permesso di leggere lo stato della rete, e il launcher si chiudeva appena aperto.
+- Grafica rifatta: nero vero su tutto lo schermo (pixel OLED spenti) anche in modo normale, orologio grande e sottile, elenco app in testo leggero.
+
 Versione 1.2.1
 - Corretto l'avvio: la pianificazione del controllo giornaliero ora parte dopo il registro degli errori e non può più impedire l'apertura dell'app.
 

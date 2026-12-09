@@ -73,24 +73,28 @@ class MainActivity : Activity() {
         clock = TextClock(this).apply {
             format12Hour = "HH:mm"
             format24Hour = "HH:mm"
-            textSize = 64f
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            textSize = 88f
+            typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+            includeFontPadding = false
         }
         date = TextClock(this).apply {
             format12Hour = "EEEE d MMMM"
             format24Hour = "EEEE d MMMM"
-            textSize = 16f
+            textSize = 13f
+            letterSpacing = 0.12f
+            isAllCaps = true
         }
         status = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, dp(8), 0, dp(8))
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(24))
             setOnLongClickListener { menu(); true }
         }
         search = EditText(this).apply {
             hint = "Cerca app"
             setSingleLine()
-            textSize = 18f
+            textSize = 15f
             background = null
+            setPadding(0, dp(8), 0, dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = refresh()
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -214,9 +218,9 @@ class MainActivity : Activity() {
     }
 
     private fun recolor() {
-        val bg = if (low) 0xFF000000.toInt() else 0xFF101114.toInt()
-        fg = if (low) 0xFFFFFFFF.toInt() else 0xFFEDEDED.toInt()
-        val dim = if (low) 0xFF8A8A8A.toInt() else 0xFF9AA0A6.toInt()
+        val bg = 0xFF000000.toInt()
+        fg = if (low) 0xFFBDBDBD.toInt() else 0xFFFFFFFF.toInt()
+        val dim = if (low) 0xFF6E6E6E.toInt() else 0xFF8C8C8C.toInt()
         // In risparmio chiede 60 Hz per la propria finestra (0 = nessuna preferenza); il sistema può ignorarlo
         window.attributes = window.attributes.apply { preferredRefreshRate = if (low) 60f else 0f }
         root.setBackgroundColor(bg)
@@ -419,8 +423,9 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                textSize = 20f
-                setPadding(0, dp(12), 0, dp(12))
+                textSize = 26f
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                setPadding(0, dp(10), 0, dp(10))
                 compoundDrawablePadding = dp(16)
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             }
