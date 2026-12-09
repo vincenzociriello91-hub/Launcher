@@ -1,0 +1,385 @@
+package it.vincenzo.launcher
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.BaseAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextClock
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+
+class MainActivity : Activity() {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var root: LinearLayout
+    private lateinit var clock: TextClock
+    private lateinit var date: TextClock
+    private lateinit var status: TextView
+    private lateinit var search: EditText
+    private lateinit var list: ListView
+    private val appsAdapter = AppsAdapter()
+
+    private var all: List<AppEntry> = emptyList()
+    private var loadedAt = 0L
+    private var low = false
+    private var modeKnown = false
+    private var percent = -1
+    private var lastClean = 0L
+    private var lastFlush = 0L
+    private var cleanInfo = ""
+    private var fg = 0xFFFFFFFF.toInt()
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = readBattery()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("launcher", MODE_PRIVATE)
+
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnApplyWindowInsetsListener { v, insets ->
+                val b = insets.getInsets(WindowInsets.Type.systemBars())
+                v.setPadding(dp(24), b.top + dp(16), dp(24), b.bottom + dp(8))
+                insets
+            }
+        }
+        clock = TextClock(this).apply {
+            format12Hour = "HH:mm"
+            format24Hour = "HH:mm"
+            textSize = 64f
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        date = TextClock(this).apply {
+            format12Hour = "EEEE d MMMM"
+            format24Hour = "EEEE d MMMM"
+            textSize = 16f
+        }
+        status = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(8))
+            setOnLongClickListener { menu(); true }
+        }
+        search = EditText(this).apply {
+            hint = "Cerca app"
+            setSingleLine()
+            textSize = 18f
+            background = null
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = refresh()
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            })
+        }
+        list = ListView(this).apply {
+            divider = null
+            adapter = appsAdapter
+            setOnItemClickListener { _, _, p, _ -> open(appsAdapter.items[p]) }
+            setOnItemLongClickListener { _, _, p, _ -> appMenu(appsAdapter.items[p]); true }
+        }
+
+        root.addView(clock)
+        root.addView(date)
+        root.addView(status)
+        root.addView(search)
+        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+
+        loadApps()
+        readBattery()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        reg(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), false)
+        if (SystemClock.elapsedRealtime() - loadedAt > 60_000) loadApps()
+        readBattery()
+        refresh()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        unregisterReceiver(batteryReceiver)
+        // Rapporto al massimo ogni 10 minuti: a ogni uscita dal launcher sarebbero troppi file
+        if (SystemClock.elapsedRealtime() - lastFlush > 600_000) {
+            lastFlush = SystemClock.elapsedRealtime()
+            Report.event(
+                "stato",
+                "batteria" to percent,
+                "risparmio" to low,
+                "scelta" to choice().name,
+                "app_autorizzate" to Apps.allowed(prefs).size,
+            )
+            Report.flush(this, "chiusura_normale")
+        }
+    }
+
+    // Tasto Home mentre il launcher è già aperto: torna in cima e, in risparmio, ripulisce
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        search.setText("")
+        list.setSelection(0)
+        if (low) clean("home")
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        search.setText("")
+        list.setSelection(0)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun reg(r: BroadcastReceiver, f: IntentFilter, exported: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(r, f, if (exported) RECEIVER_EXPORTED else RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(r, f)
+        }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private fun loadApps() {
+        all = Apps.launchable(this)
+        loadedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun choice() = ModeChoice.valueOf(prefs.getString("override", "AUTO") ?: "AUTO")
+
+    private fun readBattery() {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        applyMode()
+    }
+
+    private fun applyMode() {
+        val nowLow = isLowMode(percent, choice())
+        if (!modeKnown || nowLow != low) {
+            Report.event("modo", "risparmio" to nowLow, "batteria" to percent, "scelta" to choice().name)
+            low = nowLow
+            modeKnown = true
+            recolor()
+            refresh()
+            if (nowLow) clean("ingresso_risparmio")
+        }
+        updateStatus()
+    }
+
+    private fun recolor() {
+        val bg = if (low) 0xFF000000.toInt() else 0xFF101114.toInt()
+        fg = if (low) 0xFFFFFFFF.toInt() else 0xFFEDEDED.toInt()
+        val dim = if (low) 0xFF8A8A8A.toInt() else 0xFF9AA0A6.toInt()
+        root.setBackgroundColor(bg)
+        clock.setTextColor(fg)
+        date.setTextColor(dim)
+        status.setTextColor(dim)
+        search.setTextColor(fg)
+        search.setHintTextColor(dim)
+    }
+
+    private fun updateStatus() {
+        val bat = if (percent >= 0) "$percent%" else "?"
+        val mode = if (low) "risparmio" else "normale"
+        val how = when (choice()) {
+            ModeChoice.AUTO -> "auto"
+            ModeChoice.LOW -> "forzato"
+            ModeChoice.NORMAL -> "forzato"
+        }
+        status.text = "Batteria $bat · $mode ($how)$cleanInfo"
+    }
+
+    private fun refresh() {
+        val q = search.text.toString().trim().lowercase()
+        val allowed = Apps.allowed(prefs) + Apps.base(this)
+        // In risparmio l'elenco mostra solo le autorizzate; le altre si raggiungono con la ricerca
+        appsAdapter.items = all.filter {
+            if (q.isNotEmpty()) it.label.lowercase().contains(q) else (!low || it.pkg in allowed)
+        }
+        appsAdapter.notifyDataSetChanged()
+    }
+
+    private fun open(e: AppEntry) {
+        val i = packageManager.getLaunchIntentForPackage(e.pkg) ?: return
+        search.setText("")
+        startActivity(i)
+    }
+
+    private fun clean(reason: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastClean < 20_000) return
+        lastClean = now
+        val keep = Apps.allowed(prefs) + Apps.base(this)
+        val ctx = applicationContext
+        Thread {
+            try {
+                val r = Cleaner.run(ctx, keep)
+                Report.event(
+                    "pulizia",
+                    "motivo" to reason,
+                    "app_chiuse" to r.killed.size,
+                    "elenco" to r.killed.joinToString(),
+                    "ram_libera_prima_mb" to r.ramBeforeMb,
+                    "ram_libera_dopo_mb" to r.ramAfterMb,
+                    "cache_launcher_kb" to r.cacheBytes / 1024,
+                )
+                runOnUiThread {
+                    cleanInfo = "\nPulizia: ${r.killed.size} app chiuse, RAM libera ${r.ramAfterMb} MB"
+                    updateStatus()
+                }
+            } catch (e: Exception) {
+                Report.event("errore_pulizia", "messaggio" to e.toString())
+            }
+        }.start()
+    }
+
+    private fun menu() {
+        val items = arrayOf("Modo automatico (20%)", "Forza risparmio", "Forza normale", "Novità", "Cerca aggiornamenti")
+        AlertDialog.Builder(this).setItems(items) { _, w ->
+            when (w) {
+                0, 1, 2 -> {
+                    val c = ModeChoice.values()[w]
+                    prefs.edit().putString("override", c.name).apply()
+                    Report.event("scelta_modo", "scelta" to c.name)
+                    applyMode()
+                }
+                3 -> showNews()
+                4 -> checkUpdate()
+            }
+        }.show()
+    }
+
+    private fun appMenu(e: AppEntry) {
+        val on = e.pkg in Apps.allowed(prefs)
+        val items = arrayOf(if (on) "Togli dalle autorizzate" else "Autorizza (resta attiva)", "Impostazioni app")
+        AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, w ->
+            if (w == 0) {
+                val s = Apps.allowed(prefs).toMutableSet()
+                if (on) s.remove(e.pkg) else s.add(e.pkg)
+                prefs.edit().putStringSet("allowed", s).apply()
+                Report.event("autorizzazione", "app" to e.pkg, "autorizzata" to !on)
+                refresh()
+            } else {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${e.pkg}")))
+            }
+        }.show()
+    }
+
+    private fun showNews() {
+        val text = try {
+            assets.open("CHANGELOG.md").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            "Nessuna novità."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Novità (${BuildConfig.VERSION_NAME})")
+            .setMessage(text)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun checkUpdate() {
+        toast("Controllo aggiornamenti…")
+        Thread {
+            val info = try {
+                Updater.latest()
+            } catch (e: Exception) {
+                Report.event("errore_aggiornamento", "messaggio" to e.toString())
+                null
+            }
+            runOnUiThread {
+                when {
+                    info == null -> toast("Non riesco a controllare gli aggiornamenti")
+                    info.code <= BuildConfig.VERSION_CODE -> toast("Sei aggiornato (${BuildConfig.VERSION_NAME})")
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("Aggiornamento ${info.name}")
+                        .setMessage("Scaricare e installare sopra la versione attuale?")
+                        .setPositiveButton("Installa") { _, _ -> download(info) }
+                        .setNegativeButton("No", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun download(info: Updater.Info) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            toast("Consenti l'installazione da questa app, poi riprova")
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        File(getExternalFilesDir(null), "Launcher.apk").delete()
+        val dm = getSystemService(DownloadManager::class.java)
+        val id = dm.enqueue(
+            DownloadManager.Request(Uri.parse(info.apkUrl))
+                .setTitle("Launcher ${info.name}")
+                .setDestinationInExternalFilesDir(this, null, "Launcher.apk"),
+        )
+        Report.event("aggiornamento_scaricato", "versione" to info.name)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
+                unregisterReceiver(this)
+                val uri = dm.getUriForDownloadedFile(id) ?: return
+                startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+        reg(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), true)
+    }
+
+    private inner class AppsAdapter : BaseAdapter() {
+        var items: List<AppEntry> = emptyList()
+
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                textSize = 20f
+                setPadding(0, dp(12), 0, dp(12))
+                compoundDrawablePadding = dp(16)
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            }
+            val e = items[position]
+            tv.text = e.label
+            tv.setTextColor(fg)
+            if (low) {
+                // risparmio: solo testo, bianco su nero
+                tv.setCompoundDrawablesRelative(null, null, null, null)
+            } else {
+                val d = e.icon
+                d.setBounds(0, 0, dp(36), dp(36))
+                tv.setCompoundDrawablesRelative(d, null, null, null)
+            }
+            return tv
+        }
+    }
+}
