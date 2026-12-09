@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -38,6 +40,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var list: ListView
+    private lateinit var hint: TextView
+    private var drawer = false
+    private lateinit var swipe: GestureDetector
     private val appsAdapter = AppsAdapter()
 
     private var all: List<AppEntry> = emptyList()
@@ -92,6 +97,7 @@ class MainActivity : Activity() {
         search = EditText(this).apply {
             hint = "Cerca app"
             setSingleLine()
+            visibility = View.GONE
             textSize = 15f
             background = null
             setPadding(0, dp(8), 0, dp(8))
@@ -113,10 +119,39 @@ class MainActivity : Activity() {
         root.addView(status)
         root.addView(search)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        hint = TextView(this).apply {
+            text = "scorri in alto · tutte le app"
+            textSize = 12f
+            letterSpacing = 0.08f
+            setPadding(0, dp(12), 0, dp(12))
+            setOnClickListener { setDrawer(true) }
+        }
+        root.addView(hint)
+        // Scorrimento verso l'alto = cassetto di tutte le app
+        swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!drawer && vy < -1500f) { setDrawer(true); return true }
+                return false
+            }
+        })
         setContentView(root)
 
         loadApps()
         readBattery()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        swipe.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun setDrawer(on: Boolean) {
+        drawer = on
+        search.visibility = if (on) View.VISIBLE else View.GONE
+        hint.visibility = if (on) View.GONE else View.VISIBLE
+        search.setText("")
+        list.setSelection(0)
+        refresh()
     }
 
     override fun onStart() {
@@ -152,16 +187,12 @@ class MainActivity : Activity() {
     // Tasto Home mentre il launcher è già aperto: torna in cima e, in risparmio, ripulisce
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        search.setText("")
-        list.setSelection(0)
+        setDrawer(false)
         if (low) clean("home")
     }
 
     @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        search.setText("")
-        list.setSelection(0)
-    }
+    override fun onBackPressed() = setDrawer(false)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -229,6 +260,7 @@ class MainActivity : Activity() {
         status.setTextColor(dim)
         search.setTextColor(fg)
         search.setHintTextColor(dim)
+        hint.setTextColor(dim)
     }
 
     private fun updateStatus() {
@@ -245,17 +277,22 @@ class MainActivity : Activity() {
     private fun refresh() {
         val q = search.text.toString().trim().lowercase()
         val allowed = Apps.allowed(prefs) + Apps.base(this)
-        // In risparmio l'elenco mostra solo le autorizzate; le altre si raggiungono con la ricerca
+        val pinned = Apps.pinned(prefs, this)
+        // Home: solo le fisse. Cassetto: tutte le app (in risparmio solo le autorizzate; la ricerca trova ogni app)
         appsAdapter.items = all.filter {
-            if (q.isNotEmpty()) it.label.lowercase().contains(q) else (!low || it.pkg in allowed)
+            when {
+                !drawer -> it.pkg in pinned && (!low || it.pkg in allowed)
+                q.isNotEmpty() -> it.label.lowercase().contains(q)
+                else -> !low || it.pkg in allowed
+            }
         }
         appsAdapter.notifyDataSetChanged()
     }
 
     private fun open(e: AppEntry) {
         val i = packageManager.getLaunchIntentForPackage(e.pkg) ?: return
-        search.setText("")
         startActivity(i)
+        setDrawer(false)
     }
 
     private fun clean(reason: String) {
@@ -334,9 +371,22 @@ class MainActivity : Activity() {
 
     private fun appMenu(e: AppEntry) {
         val on = e.pkg in Apps.allowed(prefs)
-        val items = arrayOf(if (on) "Togli dalle autorizzate" else "Autorizza (resta attiva)", "Impostazioni app")
+        val fixed = e.pkg in Apps.pinned(prefs, this)
+        val items = arrayOf(
+            if (fixed) "Togli dalla Home" else "Fissa in Home",
+            if (on) "Togli dalle autorizzate" else "Autorizza (resta attiva)",
+            "Impostazioni app",
+        )
         AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, w ->
             if (w == 0) {
+                // fissare in Home autorizza anche in risparmio, altrimenti sparirebbe
+                val pin = Apps.pinned(prefs, this).toMutableSet()
+                val al = Apps.allowed(prefs).toMutableSet()
+                if (fixed) pin.remove(e.pkg) else { pin.add(e.pkg); al.add(e.pkg) }
+                prefs.edit().putStringSet("pinned", pin).putStringSet("allowed", al).apply()
+                Report.event("home_fissa", "app" to e.pkg, "fissata" to !fixed)
+                refresh()
+            } else if (w == 1) {
                 val s = Apps.allowed(prefs).toMutableSet()
                 if (on) s.remove(e.pkg) else s.add(e.pkg)
                 prefs.edit().putStringSet("allowed", s).apply()
@@ -426,20 +476,11 @@ class MainActivity : Activity() {
                 textSize = 26f
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 setPadding(0, dp(10), 0, dp(10))
-                compoundDrawablePadding = dp(16)
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             }
             val e = items[position]
             tv.text = e.label
             tv.setTextColor(fg)
-            if (low) {
-                // risparmio: solo testo, bianco su nero
-                tv.setCompoundDrawablesRelative(null, null, null, null)
-            } else {
-                val d = e.icon
-                d.setBounds(0, 0, dp(36), dp(36))
-                tv.setCompoundDrawablesRelative(d, null, null, null)
-            }
             return tv
         }
     }

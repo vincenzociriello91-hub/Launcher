@@ -3,13 +3,12 @@ package it.vincenzo.launcher
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.drawable.Drawable
 import android.provider.MediaStore
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
 
-class AppEntry(val label: String, val pkg: String, val icon: Drawable)
+class AppEntry(val label: String, val pkg: String)
 
 object Apps {
     private fun launcherIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -19,7 +18,7 @@ object Apps {
         return pm.queryIntentActivities(launcherIntent(), 0)
             .filter { it.activityInfo.packageName != context.packageName }
             .distinctBy { it.activityInfo.packageName }
-            .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName, it.loadIcon(pm)) }
+            .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
             .sortedBy { it.label.lowercase() }
     }
 
@@ -30,6 +29,10 @@ object Apps {
 
     /** App autorizzate scelte dall'utente (pressione lunga su un'app). */
     fun allowed(prefs: SharedPreferences): Set<String> = prefs.getStringSet("allowed", emptySet()) ?: emptySet()
+
+    /** App fisse in Home (tocco lungo → "Fissa in Home"); finché non ne scegli, le app di base. */
+    fun pinned(prefs: SharedPreferences, context: Context): Set<String> =
+        prefs.getStringSet("pinned", null) ?: base(context)
 
     /** App sempre consentite: telefono, messaggi, fotocamera, impostazioni, tastiera in uso e il launcher stesso. */
     fun base(context: Context): Set<String> {

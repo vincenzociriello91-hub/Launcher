@@ -1,3 +1,8 @@
+Versione 1.3.0
+- Home solo testo, senza icone: orologio sottile e le tue app fisse, nient'altro.
+- Scorri in alto (o tocca la scritta in basso) per il cassetto con tutte le app e la ricerca. Tasto Indietro o Home per tornare.
+- Tocco lungo su un'app: "Fissa in Home" (la fissa e la autorizza anche in risparmio). Finché non scegli, la Home mostra telefono, messaggi, fotocamera e impostazioni.
+
 Versione 1.2.2
 - Corretto il vero errore di avvio: mancava il permesso di leggere lo stato della rete, e il launcher si chiudeva appena aperto.
 - Grafica rifatta: nero vero su tutto lo schermo (pixel OLED spenti) anche in modo normale, orologio grande e sottile, elenco app in testo leggero.
