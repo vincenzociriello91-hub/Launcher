@@ -1,3 +1,6 @@
+Versione 1.2.1
+- Corretto l'avvio: la pianificazione del controllo giornaliero ora parte dopo il registro degli errori e non può più impedire l'apertura dell'app.
+
 Versione 1.2.0
 - I rapporti arrivano da soli a Claude: a ogni chiusura, a ogni errore, a ogni aggiornamento e una volta al giorno. Restano comunque anche in Download/Launcher_report.
 - Aggiornamento automatico: una volta al giorno il launcher controlla le novità e, a schermo spento, si aggiorna da solo. Se Android chiede comunque conferma, te la propone al prossimo avvio. Resta il menu "Cerca aggiornamenti".
