@@ -1,3 +1,8 @@
+Versione 1.4.1
+- Home: le app stanno in basso, a portata di pollice, con righe più grandi e arieggiate.
+- Sparita la riga della batteria in modo normale (compare solo in risparmio). Il menu si apre con il tocco lungo sull'orologio o sulla data.
+- Barra di navigazione e barra di stato nere come lo sfondo, senza velo grigio.
+
 Versione 1.4.0
 - Scorri a sinistra: fotocamera. Scorri a destra: telefono. Per cambiarle, tocco lungo su un'app → "Scorri a sinistra/destra apre questa".
 - Ricerca più furba: se resta una sola app la apre da sola (si spegne dal menu) e le app più usate vengono prima.

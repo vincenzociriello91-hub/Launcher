@@ -115,11 +115,14 @@ class MainActivity : Activity() {
         }
         list = ListView(this).apply {
             divider = null
+            isStackFromBottom = true
             adapter = appsAdapter
             setOnItemClickListener { _, _, p, _ -> open(appsAdapter.items[p]) }
             setOnItemLongClickListener { _, _, p, _ -> appMenu(appsAdapter.items[p]); true }
         }
 
+        clock.setOnLongClickListener { menu(); true }
+        date.setOnLongClickListener { menu(); true }
         root.addView(clock)
         root.addView(date)
         next = TextView(this).apply { textSize = 13f; setPadding(0, dp(6), 0, 0); visibility = View.GONE }
@@ -145,6 +148,10 @@ class MainActivity : Activity() {
             }
         })
         setContentView(root)
+        window.navigationBarColor = 0xFF000000.toInt()
+        window.statusBarColor = 0xFF000000.toInt()
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
 
         loadApps()
         readBattery()
@@ -159,6 +166,7 @@ class MainActivity : Activity() {
         drawer = on
         search.visibility = if (on) View.VISIBLE else View.GONE
         hint.visibility = if (on) View.GONE else View.VISIBLE
+        list.isStackFromBottom = !on
         search.setText("")
         list.setSelection(0)
         refresh()
@@ -290,6 +298,7 @@ class MainActivity : Activity() {
             ModeChoice.NORMAL -> "forzato"
         }
         status.text = "Batteria $bat · $mode ($how)$cleanInfo"
+        status.visibility = if (low) View.VISIBLE else View.GONE
     }
 
     private fun refresh() {
@@ -589,9 +598,9 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                textSize = 26f * prefs.getFloat("scala", 1f)
+                textSize = 28f * prefs.getFloat("scala", 1f)
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-                setPadding(0, dp(10), 0, dp(10))
+                setPadding(0, dp(13), 0, dp(13))
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             }
             val e = items[position]
